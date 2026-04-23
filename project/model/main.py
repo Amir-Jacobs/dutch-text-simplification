@@ -46,8 +46,7 @@ class RAG():
         return self
     
     def __exit__(self, exc_type, exc_val, exc_tb):
-        if self.db is not None:
-            self.db = None
+        self.db = None
         return False
     
     def create_table(self, table_name, schema, data):
