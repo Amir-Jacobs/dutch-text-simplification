@@ -56,17 +56,18 @@ python -m spacy download nl_core_news_sm
 
 ### Simplify text
 
-```bash
-cd project/model
+The scripts resolve all internal paths (vector database, markdown guidelines, wordlists) relative to
+their own location, so they can be run from **any working directory**.
 
+```bash
 # Single prompt
-python main.py --prompt "Uw tekst hier"
+python project/model/main.py --prompt "Uw tekst hier"
 
 # From a file (one sentence per line)
-python main.py --input-file prompts.txt --output results.parquet
+python project/model/main.py --input-file prompts.txt --output results.parquet
 
 # Custom model / settings
-python main.py --prompt "Uw tekst hier" --model ollama_chat/granite3.3:2b --temperature 0.3
+python project/model/main.py --prompt "Uw tekst hier" --model ollama_chat/granite3.3:2b --temperature 0.3
 ```
 
 **Arguments:**
@@ -83,13 +84,11 @@ python main.py --prompt "Uw tekst hier" --model ollama_chat/granite3.3:2b --temp
 ### Evaluate results
 
 ```bash
-cd project/model
-
 # Evaluate a results parquet file
-python evaluate.py --input results.parquet
+python project/model/evaluate.py --input results.parquet
 
 # Save evaluation to file
-python evaluate.py --input results.parquet --output evaluation.txt
+python project/model/evaluate.py --input results.parquet --output evaluation.txt
 ```
 
 The evaluation script calculates LiNT-II scores for both original and simplified texts, reports per-sentence improvements, and prints summary statistics.

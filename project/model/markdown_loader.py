@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 from langchain_text_splitters import MarkdownHeaderTextSplitter
 

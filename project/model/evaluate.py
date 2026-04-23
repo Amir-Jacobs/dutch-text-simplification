@@ -22,18 +22,13 @@ def calculate_readability(text: str) -> dict:
 
 def main(input_path: Path, output_file=None):
     """Run evaluation on a parquet file and optionally write to output file."""
-    # Use a context manager to handle output destination
-    if output_file:
-        out = open(output_file, "w", encoding="utf-8")
-    else:
-        out = sys.stdout
-    
-    def log(msg=""):
-        print(msg, file=out)
-        if output_file:
-            print(msg)  # Also print to console
 
-    try:
+    def _run(out):
+        def log(msg=""):
+            print(msg, file=out)
+            if output_file:
+                print(msg)  # Also print to console
+
         log(f"Loading results from {input_path}...")
 
         results_df = pd.read_parquet(input_path)
@@ -44,12 +39,17 @@ def main(input_path: Path, output_file=None):
         # Calculate readability scores for original and simplified sentences
         log("\n--- Calculating Readability Scores ---\n")
 
+        original_scores_cache = []
+        simplified_scores_cache = []
+
         for idx, row in results_df.iterrows():
             original = row["original"]
             simplified = row["simplified"]
 
             original_scores = calculate_readability(original)
             simplified_scores = calculate_readability(simplified)
+            original_scores_cache.append(original_scores)
+            simplified_scores_cache.append(simplified_scores)
 
             log(f"--- Sentence {idx + 1} ---")
             log(f"Original:   {original}")
@@ -75,9 +75,9 @@ def main(input_path: Path, output_file=None):
                 log(f"Final LINT Score: {original_scores['lint_score']}")
             log()
 
-        # Add scores to dataframe for summary statistics
-        results_df["original_lint"] = results_df["original"].apply(lambda x: calculate_readability(x)["lint_score"])
-        results_df["simplified_lint"] = results_df["simplified"].apply(lambda x: calculate_readability(x)["lint_score"])
+        # Reuse cached scores for summary statistics
+        results_df["original_lint"] = [s["lint_score"] for s in original_scores_cache]
+        results_df["simplified_lint"] = [s["lint_score"] for s in simplified_scores_cache]
         
         # Calculate improvement only for rows where both scores exist AND there's an actual improvement
         def calculate_improvement(row):
@@ -112,10 +112,12 @@ def main(input_path: Path, output_file=None):
         log(f"Average Final LINT Score:      {valid_final.mean():.2f} ({len(valid_final)}/{len(results_df)} valid)")
         log(f"Sentences improved:            {improved_count}/{len(results_df)}")
         log(f"Average Improvement:           {valid_improvement.mean():.2f} ({len(valid_improvement)}/{len(results_df)} valid)")
-    
-    finally:
-        if output_file and out != sys.stdout:
-            out.close()
+
+    if output_file:
+        with open(output_file, "w", encoding="utf-8") as out:
+            _run(out)
+    else:
+        _run(sys.stdout)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Evaluate readability of simplified text results")
