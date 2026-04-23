@@ -15,15 +15,26 @@ class QA(dspy.Signature):
   question = dspy.InputField()
   answer = dspy.OutputField()
 
-embedding_model = get_registry().get("sentence-transformers").create(
-    name="NetherlandsForensicInstitute/robbert-2022-dutch-sentence-transformers"
-)
+_embedding_model = None
 
-class Document(LanceModel):
-    text: str = embedding_model.SourceField()
-    vector: Vector(embedding_model.ndims()) = embedding_model.VectorField()
-    source: str
-    section_path: str
+def get_embedding_model():
+    global _embedding_model
+    if _embedding_model is None:
+        _embedding_model = get_registry().get("sentence-transformers").create(
+            name="NetherlandsForensicInstitute/robbert-2022-dutch-sentence-transformers"
+        )
+    return _embedding_model
+
+def _build_document_model():
+    embedding_model = get_embedding_model()
+
+    class Document(LanceModel):
+        text: str = embedding_model.SourceField()
+        vector: Vector(embedding_model.ndims()) = embedding_model.VectorField()
+        source: str
+        section_path: str
+
+    return Document
 
 class RAG():
     def __init__(self, db_name):
@@ -35,10 +46,13 @@ class RAG():
         return self
     
     def __exit__(self, exc_type, exc_val, exc_tb):
+        if self.db is not None:
+            self.db = None
         return False
     
     def create_table(self, table_name, schema, data):
-        assert self.db != None, "database not instantiated"
+        if self.db is None:
+            raise RuntimeError("Database not instantiated. Use RAG as a context manager.")
 
         if table_name in self.db.table_names():
             self.db.drop_table(table_name)
@@ -57,12 +71,14 @@ class RAG():
             }
             for doc in documents
         ]
-        
+
+        Document = _build_document_model()
         return self.create_table(table_name, schema=Document, data=data)
 
     def search(self, table_name, query, limit=3):
-        assert self.db != None, "database not instantiated"
-       
+        if self.db is None:
+            raise RuntimeError("Database not instantiated. Use RAG as a context manager.")
+
         table = self.db.open_table(table_name)
 
         return table.search(query).limit(limit).to_pandas()
@@ -76,11 +92,10 @@ class Model():
 
         self.lm = dspy.LM(model=model, api_base=api_base, api_key=api_key, temperature=temperature, cache=False)
         dspy.configure(lm=self.lm)
+        self.generate_answer = dspy.Predict(QA)
 
     def __call__(self, prompt):
-        dspy.configure(lm=self.lm)
-        generate_answer = dspy.Predict(QA)
-        return generate_answer(question=prompt)
+        return self.generate_answer(question=prompt)
 
 
 def read_prompts_from_file(file_path: str) -> list[str]:
@@ -216,8 +231,13 @@ def process_single_prompt(prompt: str, rag: RAG, model: Model, word_alternatives
     }
 
 
-def process_prompts(prompts: list[str], rag: RAG, model: Model, word_alternatives: dict = None, timing_file: str = "timing_results.txt") -> pd.DataFrame:
-    """Process multiple prompts and return results as a DataFrame."""
+def process_prompts(prompts: list[str], rag: RAG, model: Model, word_alternatives: dict = None, timing_file: str = None) -> pd.DataFrame:
+    """Process multiple prompts and return results as a DataFrame.
+    
+    Args:
+        timing_file: Path to write per-prompt timing results. If None (default),
+                     no timing file is written.
+    """
     results = []
     total_time = 0.0
     
@@ -233,16 +253,17 @@ def process_prompts(prompts: list[str], rag: RAG, model: Model, word_alternative
     print(f"Total generation time: {total_time:.2f}s")
     
     # Save timing results to txt file
-    with open(timing_file, "w", encoding="utf-8") as f:
-        f.write(f"Timing Results\n")
-        f.write(f"==============\n\n")
-        f.write(f"Number of prompts: {len(prompts)}\n")
-        f.write(f"Total generation time: {total_time:.2f}s\n")
-        f.write(f"Average generation time per prompt: {avg_time:.2f}s\n\n")
-        f.write(f"Individual prompt times:\n")
-        for i, result in enumerate(results):
-            f.write(f"  Prompt {i + 1}: {result['generation_time']:.2f}s\n")
-    print(f"Timing results saved to {timing_file}")
+    if timing_file is not None:
+        with open(timing_file, "w", encoding="utf-8") as f:
+            f.write(f"Timing Results\n")
+            f.write(f"==============\n\n")
+            f.write(f"Number of prompts: {len(prompts)}\n")
+            f.write(f"Total generation time: {total_time:.2f}s\n")
+            f.write(f"Average generation time per prompt: {avg_time:.2f}s\n\n")
+            f.write(f"Individual prompt times:\n")
+            for i, result in enumerate(results):
+                f.write(f"  Prompt {i + 1}: {result['generation_time']:.2f}s\n")
+        print(f"Timing results saved to {timing_file}")
     
     return pd.DataFrame(results)
 
@@ -284,6 +305,10 @@ if __name__ == "__main__":
     temperature = args.temperature
     output_path = args.output
 
+    # Resolve paths relative to this script's directory so the tool works
+    # regardless of the working directory from which it is invoked.
+    script_dir = Path(__file__).parent
+
     # Get prompts from direct input or file
     if args.input_file:
         prompts = read_prompts_from_file(args.input_file)
@@ -296,10 +321,10 @@ if __name__ == "__main__":
     model = Model(model=model_name, api_base=api_base, api_key=api_key, temperature=temperature)
     
     # Load wordlists for alternative suggestions
-    word_alternatives = load_wordlists("dataset/wordlists")
+    word_alternatives = load_wordlists(str(script_dir / "dataset" / "wordlists"))
 
-    with RAG(db_name="my_database") as rag:
-        rag.load_markdown_directory("documents", "markdown")
+    with RAG(db_name=str(script_dir / "my_database")) as rag:
+        rag.load_markdown_directory("documents", str(script_dir / "markdown"))
         
         # Process all prompts
         results_df = process_prompts(prompts, rag, model, word_alternatives)
